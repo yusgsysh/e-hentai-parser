@@ -1,6 +1,7 @@
 package ehentai
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -421,6 +422,12 @@ func (e *requestError) Error() string {
 func (e *requestError) Unwrap() error { return e.err }
 
 func (c *Client) do(ctx context.Context, method string, target *url.URL) (*pageResponse, error) {
+	return c.doRequest(ctx, method, target, nil, "")
+}
+
+// doRequest executes a request with an optional body. The body bytes are
+// replayed on every retry attempt; callers must only pass idempotent bodies.
+func (c *Client) doRequest(ctx context.Context, method string, target *url.URL, body []byte, contentType string) (*pageResponse, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -429,7 +436,7 @@ func (c *Client) do(ctx context.Context, method string, target *url.URL) (*pageR
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		res, retryAfter, retryable, err := c.doOnce(ctx, method, target)
+		res, retryAfter, retryable, err := c.doOnce(ctx, method, target, body, contentType)
 		if err == nil {
 			return res, nil
 		}
@@ -456,7 +463,7 @@ func (c *Client) do(ctx context.Context, method string, target *url.URL) (*pageR
 	return nil, lastErr
 }
 
-func (c *Client) doOnce(ctx context.Context, method string, target *url.URL) (res *pageResponse, retryAfter time.Duration, retryable bool, err error) {
+func (c *Client) doOnce(ctx context.Context, method string, target *url.URL, body []byte, contentType string) (res *pageResponse, retryAfter time.Duration, retryable bool, err error) {
 	if err := c.limiter.wait(ctx); err != nil {
 		return nil, 0, false, err
 	}
@@ -469,13 +476,20 @@ func (c *Client) doOnce(ctx context.Context, method string, target *url.URL) (re
 	}
 	defer cancel()
 
-	req, reqErr := http.NewRequestWithContext(attemptCtx, method, target.String(), nil)
+	var reqBody io.Reader
+	if body != nil {
+		reqBody = bytes.NewReader(body)
+	}
+	req, reqErr := http.NewRequestWithContext(attemptCtx, method, target.String(), reqBody)
 	if reqErr != nil {
 		return nil, 0, false, fmt.Errorf("%w: cannot build request", ErrInvalidURL)
 	}
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1")
 	req.Header.Set("Accept-Language", "en-US,en;q=0.8")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {

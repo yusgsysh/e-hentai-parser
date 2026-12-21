@@ -169,6 +169,69 @@ func (c *Client) GetTorrents(ctx context.Context, galleryURL string) ([]GalleryT
 	return torrents, nil
 }
 
+// GetTorrentInfo fetches the expanded "Information" view for one torrent of a
+// gallery. gtid is the torrent id parsed from GetTorrents or supplied by the
+// caller. The request is a same-origin form POST to gallerytorrents.php.
+func (c *Client) GetTorrentInfo(ctx context.Context, galleryURL, gtid string) (*TorrentInfo, error) {
+	target, err := c.resolveGalleryRef(galleryURL)
+	if err != nil {
+		return nil, err
+	}
+	gid, token, err := parseGalleryPath(target)
+	if err != nil {
+		return nil, err
+	}
+	gtid, err = normalizeTorrentID(gtid)
+	if err != nil {
+		return nil, err
+	}
+
+	q := url.Values{}
+	q.Set("gid", strconv.Itoa(gid))
+	q.Set("t", token)
+	torrentsURL := c.resolvePath("/gallerytorrents.php", q)
+	form := url.Values{}
+	form.Set("gtid", gtid)
+	form.Set("torrent_info", "Information")
+
+	res, err := c.doRequest(ctx, http.MethodPost, torrentsURL, []byte(form.Encode()), "application/x-www-form-urlencoded")
+	if err != nil {
+		return nil, err
+	}
+	defer clear(res.body)
+
+	info, sawMarker, perr := parseGalleryTorrentInfoDocument(res.body)
+	if perr != nil {
+		if contentErr := c.checkPageContent(res.body); contentErr != nil {
+			return nil, contentErr
+		}
+		return nil, perr
+	}
+	if !sawMarker {
+		if contentErr := c.checkPageContent(res.body); contentErr != nil {
+			return nil, contentErr
+		}
+		return nil, c.missingPageError(res.body, "torrent info")
+	}
+	return &info, nil
+}
+
+func normalizeTorrentID(raw string) (string, error) {
+	id := strings.TrimSpace(raw)
+	if id == "" {
+		return "", fmt.Errorf("%w: torrent id is required", ErrInvalidArgument)
+	}
+	if len(id) > 64 {
+		return "", fmt.Errorf("%w: torrent id exceeds 64 characters", ErrInvalidArgument)
+	}
+	for _, r := range id {
+		if !isASCIIAlnum(r) && r != '_' && r != '-' {
+			return "", fmt.Errorf("%w: torrent id contains invalid characters", ErrInvalidArgument)
+		}
+	}
+	return id, nil
+}
+
 // GetMyTags fetches and parses the authenticated /mytags page.
 //
 // The returned snapshot still exposes APIUID/APIKey for callers that need the

@@ -182,22 +182,23 @@ func parseGalleryTorrentsDocument(data []byte) (torrents []GalleryTorrent, sawMa
 // ParseGalleryTorrentInfo extracts the Information view from its response
 // document in one streaming pass.
 func ParseGalleryTorrentInfo(data []byte) TorrentInfo {
-	result, _ := parseGalleryTorrentInfoDocument(data)
+	result, _, _ := parseGalleryTorrentInfoDocument(data)
 	return result
 }
 
 // ParseGalleryTorrentInfoWithError is ParseGalleryTorrentInfo with explicit
 // error reporting for empty input and tokenizer failures.
 func ParseGalleryTorrentInfoWithError(data []byte) (TorrentInfo, error) {
-	result, err := parseGalleryTorrentInfoDocument(data)
+	result, _, err := parseGalleryTorrentInfoDocument(data)
 	return result, err
 }
 
-func parseGalleryTorrentInfoDocument(data []byte) (TorrentInfo, error) {
+func parseGalleryTorrentInfoDocument(data []byte) (TorrentInfo, bool, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
-		return TorrentInfo{}, parseErr("torrent info", ErrEmptyInput)
+		return TorrentInfo{}, false, parseErr("torrent info", ErrEmptyInput)
 	}
 	result := TorrentInfo{}
+	sawMarker := false
 	s := htmlscan.NewFiltered(data, "id", "href")
 
 	var (
@@ -234,6 +235,9 @@ func parseGalleryTorrentInfoDocument(data []byte) (TorrentInfo, error) {
 		tok := s.Token()
 		switch tok.Type {
 		case html.StartTagToken, html.SelfClosingTagToken:
+			if tok.ID() == "ett" {
+				sawMarker = true
+			}
 			switch tok.Tag {
 			case "tr":
 				if s.InID("ett") {
@@ -297,8 +301,8 @@ func parseGalleryTorrentInfoDocument(data []byte) (TorrentInfo, error) {
 	}
 	finishAnchor()
 	if scanErr := s.Err(); scanErr != nil {
-		return TorrentInfo{}, parseErr("torrent info", scanErr)
+		return TorrentInfo{}, sawMarker, parseErr("torrent info", scanErr)
 	}
 	result.Info.Comments = strings.TrimSpace(comments.String())
-	return result, nil
+	return result, sawMarker, nil
 }

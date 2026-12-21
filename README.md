@@ -194,6 +194,9 @@ All network operations accept `context.Context` and return typed values:
   escaped fallback URL)
 - `GetTorrents(ctx, galleryURL)` → `[]GalleryTorrent` (derives `gid` and `t`
   from the gallery URL)
+- `GetTorrentInfo(ctx, galleryURL, gtid)` → `*TorrentInfo` (POSTs the
+  `torrent_info=Information` form for one torrent and parses its stats,
+  comment and download links)
 - `GetMyTags(ctx)` → `*MyTagsSnapshot`
 - `Search(ctx, options)` / `GetSearchPage(ctx, pageURL)` → `*ListPage`
 - `GetGalleryListing(ctx, options)` / `GetListingPage(ctx, pageURL)` →
