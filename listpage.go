@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/yusgsysh/e-hentai-go-api/htmlscan"
+	"github.com/yusgsysh/e-hentai-parser/htmlscan"
 )
 
 // listVariant identifies the three upstream listing table layouts, plus the

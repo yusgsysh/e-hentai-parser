@@ -1,4 +1,4 @@
-module github.com/yusgsysh/e-hentai-go-api
+module github.com/yusgsysh/e-hentai-parser
 
 go 1.27
 

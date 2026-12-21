@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/yusgsysh/e-hentai-go-api/htmlscan"
+	"github.com/yusgsysh/e-hentai-parser/htmlscan"
 )
 
 var coverURLReg = regexp.MustCompile(`url\(([^)]+)\)`)

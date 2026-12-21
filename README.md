@@ -1,4 +1,4 @@
-# e-hentai-go-api
+# e-hentai-parser
 
 Go parsing library for E-Hentai and ExHentai HTML pages. It builds the query
 values those sites use and extracts gallery details, listings, search results,
@@ -12,7 +12,7 @@ and cache policy outside the library.
 ## Install
 
 ```bash
-go get github.com/yusgsysh/e-hentai-go-api@latest
+go get github.com/yusgsysh/e-hentai-parser@latest
 ```
 
 Requires Go 1.27.
@@ -20,7 +20,7 @@ Requires Go 1.27.
 ## Usage
 
 ```go
-import "github.com/yusgsysh/e-hentai-go-api"
+import "github.com/yusgsysh/e-hentai-parser"
 
 galleryURL := "https://e-hentai.org/g/123456/abcdef1234/"
 
