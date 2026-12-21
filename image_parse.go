@@ -1,6 +1,7 @@
 package ehentai
 
 import (
+	"bytes"
 	"net/url"
 	"regexp"
 
@@ -12,9 +13,27 @@ import (
 var nlReg = regexp.MustCompile(`nl\('(.+?)'\)`)
 
 // ParsePageImage extracts the full-size image src and the nl fallback onclick
-// from a page document. It reports false when the document has no #img src.
+// from a page document. It reports false when the document has no #img src or
+// cannot be tokenized.
 func ParsePageImage(data []byte) (imgURL, onclick string, ok bool) {
-	s := htmlscan.New(data)
+	imgURL, onclick, ok, err := parsePageImageDocument(data)
+	if err != nil {
+		return "", "", false
+	}
+	return imgURL, onclick, ok
+}
+
+// ParsePageImageWithError is ParsePageImage with explicit error reporting for
+// empty input and tokenizer failures.
+func ParsePageImageWithError(data []byte) (imgURL, onclick string, ok bool, err error) {
+	return parsePageImageDocument(data)
+}
+
+func parsePageImageDocument(data []byte) (imgURL, onclick string, ok bool, err error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return "", "", false, parseErr("page image", ErrEmptyInput)
+	}
+	s := htmlscan.NewFiltered(data, "id", "src", "onclick")
 	imgSeen, loadfailSeen := false, false
 	for s.Next() {
 		tok := s.Token()
@@ -33,11 +52,17 @@ func ParsePageImage(data []byte) (imgURL, onclick string, ok bool) {
 				onclick, _ = tok.Attr("onclick")
 			}
 		}
+		if imgSeen && loadfailSeen {
+			break
+		}
+	}
+	if scanErr := s.Err(); scanErr != nil {
+		return "", "", false, parseErr("page image", scanErr)
 	}
 	if imgURL == "" {
-		return "", "", false
+		return "", "", false, nil
 	}
-	return imgURL, onclick, true
+	return imgURL, onclick, true, nil
 }
 
 // BuildNlFallbackURL builds the retry URL for a page whose full-size image
@@ -55,10 +80,11 @@ func BuildNlFallbackURL(pageURL, onclick string) string {
 		return ""
 	}
 	nl := matches[1]
+	escaped := url.QueryEscape(nl)
 	if u.RawQuery != "" {
-		u.RawQuery += "&nl=" + nl
+		u.RawQuery += "&nl=" + escaped
 	} else {
-		u.RawQuery = "nl=" + nl
+		u.RawQuery = "nl=" + escaped
 	}
 	return u.String()
 }

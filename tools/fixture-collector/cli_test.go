@@ -311,8 +311,8 @@ func TestCLIFetchAllAllTypesAndImageDiscovery(t *testing.T) {
 		case "/s/pageToken/12345-1":
 			fmt.Fprint(w, sampleImageHTML())
 		case "/gallerytorrents.php":
-			if r.URL.Query().Get("gid") != "12345" {
-				http.Error(w, "bad gid", http.StatusBadRequest)
+			if r.URL.Query().Get("gid") != "12345" || r.URL.Query().Get("t") != "tok1234567" {
+				http.Error(w, "bad gid or token", http.StatusBadRequest)
 				return
 			}
 			fmt.Fprint(w, sampleTorrentsHTML())

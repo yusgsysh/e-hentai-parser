@@ -2,42 +2,44 @@ package ehentai
 
 import (
 	"bytes"
-	"io"
 	"strconv"
 	"strings"
 
 	"golang.org/x/net/html"
+
+	"github.com/yusgsysh/e-hentai-parser/htmlscan"
 )
 
-var ipBannedMarker = []byte("This IP address has been temporarily banned")
+const ipBannedMarker = "This IP address has been temporarily banned"
 
-// voidElements are never pushed on the open-element stack; they have no end tag.
-var voidElements = map[string]bool{
-	"area": true, "base": true, "br": true, "col": true, "embed": true,
-	"hr": true, "img": true, "input": true, "link": true, "meta": true,
-	"param": true, "source": true, "track": true, "wbr": true,
+type detailMeta struct {
+	sawMarker bool
 }
 
 // ParseGalleryDetail tokenizes data once and extracts every field the details
 // endpoint exposes. Text capture is scoped by the open-element stack; nested
 // tags (the translated span, tag anchors) are handled by depth counters.
+//
+// ParseGalleryDetail keeps the original (detail, class) signature. A
+// tokenizer error is reported through DetailParseError instead of DetailOK; use
+// ParseGalleryDetailWithError when the error itself is needed.
 func ParseGalleryDetail(galleryURL string, data []byte) (GalleryDetail, DetailClass) {
-	z := html.NewTokenizer(bytes.NewReader(data))
-	type openElement struct{ tag, id string }
-	var stack []openElement
-	push := func(tag, id string) {
-		if !voidElements[tag] {
-			stack = append(stack, openElement{tag: tag, id: id})
-		}
+	detail, class, _, _ := parseGalleryDetailDocument(galleryURL, data)
+	return detail, class
+}
+
+// ParseGalleryDetailWithError is ParseGalleryDetail with explicit error
+// reporting for empty input and tokenizer failures.
+func ParseGalleryDetailWithError(galleryURL string, data []byte) (GalleryDetail, DetailClass, error) {
+	detail, class, _, err := parseGalleryDetailDocument(galleryURL, data)
+	return detail, class, err
+}
+
+func parseGalleryDetailDocument(galleryURL string, data []byte) (GalleryDetail, DetailClass, detailMeta, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return GalleryDetail{}, DetailSadPanda, detailMeta{}, parseErr("gallery detail", ErrEmptyInput)
 	}
-	pop := func(tag string) {
-		for i := len(stack) - 1; i >= 0; i-- {
-			if stack[i].tag == tag {
-				stack = stack[:i]
-				return
-			}
-		}
-	}
+	s := htmlscan.NewFiltered(data, "id", "class", "style", "onclick")
 
 	var (
 		title, titleJpn, category, uploader strings.Builder
@@ -70,69 +72,36 @@ func ParseGalleryDetail(galleryURL string, data []byte) (GalleryDetail, DetailCl
 		headText     bool
 		bodyText     bool
 		ipBanned     bool
+		meta         detailMeta
 	)
 
-	inTag := func(tag string) bool {
-		for i := len(stack) - 1; i >= 0; i-- {
-			if stack[i].tag == tag {
-				return true
-			}
-		}
-		return false
-	}
-	childOf := func(id string) bool {
-		return len(stack) > 0 && stack[len(stack)-1].id == id
-	}
-	inID := func(id string) bool {
-		for i := len(stack) - 1; i >= 0; i-- {
-			if stack[i].id == id {
-				return true
-			}
-		}
-		return false
-	}
-
-	for {
-		tt := z.Next()
-		if tt == html.ErrorToken {
-			if z.Err() == io.EOF {
-				break
-			}
-			return GalleryDetail{}, DetailOK
-		}
-		switch tt {
+	for s.Next() {
+		tok := s.Token()
+		switch tok.Type {
 		case html.StartTagToken, html.SelfClosingTagToken:
-			nameBytes, hasAttr := z.TagName()
-			tag := string(nameBytes)
-			var id, class, style, onclick string
-			for hasAttr {
-				var k, v []byte
-				k, v, hasAttr = z.TagAttr()
-				switch string(k) {
-				case "id":
-					id = string(v)
-				case "class":
-					class = string(v)
-				case "style":
-					style = string(v)
-				case "onclick":
-					onclick = string(v)
-				}
+			tag := tok.Tag
+			id := tok.ID()
+			class := tok.Class()
+			style, _ := tok.Attr("style")
+			onclick, _ := tok.Attr("onclick")
+			switch id {
+			case "gn", "gj", "gdd", "gdc", "gd1":
+				meta.sawMarker = true
 			}
 
-			depth := len(stack) + 1
+			depth := s.Depth()
 			switch {
-			case tag == "div" && childOf("gd1"):
+			case tag == "div" && s.ParentIDIs("gd1"):
 				if m := coverURLReg.FindStringSubmatch(style); len(m) > 1 {
 					cover = m[1]
 				}
-			case tag == "div" && childOf("gdc"):
+			case tag == "div" && s.ParentIDIs("gdc"):
 				gdcDivDiv = depth
-			case tag == "a" && childOf("gdn") && gdnAnchor == 0:
+			case tag == "a" && s.ParentIDIs("gdn") && gdnAnchor == 0:
 				gdnAnchor = depth
 			// Upstream omits <tbody>; a DOM parser inserts it, but the
 			// tokenizer sees the raw source, so match the table instead.
-			case tag == "td" && classHas(class, "gdt2") && inID("gdd") && inTag("table"):
+			case tag == "td" && htmlscan.HasClass(class, "gdt2") && s.InID("gdd") && s.InTag("table"):
 				if cellDepth == 0 {
 					cellDepth = depth
 					cellFull.Reset()
@@ -149,11 +118,11 @@ func ParseGalleryDetail(galleryURL string, data []byte) (GalleryDetail, DetailCl
 				inTagList = true
 				tagListDep = depth
 				tagListTag = tag
-			case tag == "tr" && inTagList && inTag("table"):
+			case tag == "tr" && inTagList && s.InTag("table"):
 				tdIndex = 0
 				ns.Reset()
 				anchorDep = 0
-			case tag == "td" && inTagList && inTag("table"):
+			case tag == "td" && inTagList && s.InTag("table"):
 				tdIndex++
 			case tag == "a" && inTagList && tdIndex >= 2 && anchorDep == 0:
 				anchorDep = depth
@@ -174,64 +143,62 @@ func ParseGalleryDetail(galleryURL string, data []byte) (GalleryDetail, DetailCl
 			case "rating_label":
 				ratingBuf.Reset()
 			}
-			push(tag, id)
 
 		case html.TextToken:
-			text := z.Text()
-			trimmed := bytes.TrimSpace(text)
-			if len(trimmed) > 0 {
-				if inTag("head") {
+			text := tok.Text
+			if strings.TrimSpace(text) != "" {
+				if s.InTag("head") {
 					headText = true
 				}
-				if inTag("body") {
+				if s.InTag("body") {
 					bodyText = true
 				}
 			}
-			if inTag("body") && bytes.Contains(text, ipBannedMarker) {
+			if s.InTag("body") && strings.Contains(text, ipBannedMarker) {
 				ipBanned = true
 			}
-			if inID("gn") {
-				title.Write(text)
+			if s.InID("gn") {
+				title.WriteString(text)
 			}
-			if inID("gj") {
-				titleJpn.Write(text)
+			if s.InID("gj") {
+				titleJpn.WriteString(text)
 			}
 			if gdcDivDiv != 0 {
-				category.Write(text)
+				category.WriteString(text)
 			}
 			if gdnAnchor != 0 {
-				uploader.Write(text)
+				uploader.WriteString(text)
 			}
-			if inID("rating_count") {
-				ratingCnt.Write(text)
+			if s.InID("rating_count") {
+				ratingCnt.WriteString(text)
 			}
-			if inID("rating_label") {
-				ratingBuf.Write(text)
+			if s.InID("rating_label") {
+				ratingBuf.WriteString(text)
 			}
 			if cellDepth != 0 {
-				cellFull.Write(text)
+				cellFull.WriteString(text)
 				if spanDepth == 0 {
-					cellPlain.Write(text)
+					cellPlain.WriteString(text)
 				} else {
-					spanBuf.Write(text)
+					spanBuf.WriteString(text)
 				}
 			}
 			if torrentDep != 0 {
-				torrentBuf.Write(text)
+				torrentBuf.WriteString(text)
 			}
 			if inTagList {
 				if tdIndex == 1 {
-					ns.Write(text)
+					ns.WriteString(text)
 				} else if tdIndex >= 2 && anchorDep != 0 {
-					anchorBuf.Write(text)
+					anchorBuf.WriteString(text)
 				}
 			}
 
 		case html.EndTagToken:
-			nameBytes, _ := z.TagName()
-			tag := string(nameBytes)
+			tag := tok.Tag
+			closingDepth := s.Depth() + 1
 
-			if cellDepth != 0 && tag == "td" && len(stack) == cellDepth {
+			if cellDepth != 0 && tag == "td" && closingDepth == cellDepth {
 				if cellCount < len(gddCells) {
 					gddCells[cellCount] = cellFull.String()
 					gddNoSpan[cellCount] = cellPlain.String()
@@ -241,16 +208,16 @@ func ParseGalleryDetail(galleryURL string, data []byte) (GalleryDetail, DetailCl
 				cellDepth = 0
 				spanDepth = 0
 			}
-			if spanDepth != 0 && tag == "span" && len(stack) == spanDepth {
+			if spanDepth != 0 && tag == "span" && closingDepth == spanDepth {
 				spanDepth = 0
 			}
-			if torrentDep != 0 && tag == "a" && len(stack) == torrentDep {
+			if torrentDep != 0 && tag == "a" && closingDepth == torrentDep {
 				if m := torrentCountReg.FindStringSubmatch(torrentBuf.String()); len(m) == 2 {
 					torrentCount, _ = strconv.Atoi(m[1])
 				}
 				torrentDep = 0
 			}
-			if anchorDep != 0 && tag == "a" && len(stack) == anchorDep {
+			if anchorDep != 0 && tag == "a" && closingDepth == anchorDep {
 				if tagName := anchorBuf.String(); tagName != "" {
 					tags = append(tags, TagItem{
 						Namespace: strings.TrimSuffix(ns.String(), ":"),
@@ -259,23 +226,25 @@ func ParseGalleryDetail(galleryURL string, data []byte) (GalleryDetail, DetailCl
 				}
 				anchorDep = 0
 			}
-			if gdcDivDiv != 0 && tag == "div" && len(stack) == gdcDivDiv {
+			if gdcDivDiv != 0 && tag == "div" && closingDepth == gdcDivDiv {
 				gdcDivDiv = 0
 			}
-			if gdnAnchor != 0 && tag == "a" && len(stack) == gdnAnchor {
+			if gdnAnchor != 0 && tag == "a" && closingDepth == gdnAnchor {
 				gdnAnchor = 0
 			}
 			if tag == "tr" && inTagList {
 				tdIndex = 0
 				ns.Reset()
 			}
-			if inTagList && tag == tagListTag && len(stack) == tagListDep {
+			if inTagList && tag == tagListTag && closingDepth == tagListDep {
 				inTagList = false
 				tagListDep = 0
 				tagListTag = ""
 			}
-			pop(tag)
 		}
+	}
+	if scanErr := s.Err(); scanErr != nil {
+		return GalleryDetail{}, DetailParseError, meta, parseErr("gallery detail", scanErr)
 	}
 
 	posted := gddCells[0]
@@ -333,7 +302,7 @@ func ParseGalleryDetail(galleryURL string, data []byte) (GalleryDetail, DetailCl
 		Rating:       rating,
 		TorrentCount: torrentCount,
 		Tags:         tags,
-	}, class
+	}, class, meta, nil
 }
 
 // parseSuffixCount reads a metadata value such as "24 pages" or "1 page".
@@ -344,13 +313,4 @@ func parseSuffixCount(raw, unit string) int {
 	value = strings.TrimSuffix(value, " "+unit)
 	n, _ := strconv.Atoi(strings.TrimSpace(value))
 	return n
-}
-
-func classHas(class, want string) bool {
-	for _, f := range strings.Fields(class) {
-		if f == want {
-			return true
-		}
-	}
-	return false
 }

@@ -75,7 +75,7 @@ Flags:
 
 | Flag | Default | Notes |
 | --- | --- | --- |
-| `-gallery` | required for gallery-derived types | Gallery detail URL; torrents URL derives `gid` from it |
+| `-gallery` | required for gallery-derived types | Gallery detail URL; torrents URL derives `gid` and `t` (gallery token) from it |
 | `-search` | required for `search` type | Encoded as `f_search` |
 | `-image-url` | discovered from gallery page | Optional explicit image page URL |
 | `-types` | all seven types | Comma-separated page type list |
@@ -172,7 +172,7 @@ ExHentai and `my-tags` require one. `auth` always requires one.
 | `listing` | `/` or `/tag/...` (no `f_search`) | `.itg` with gallery cell classes |
 | `search` | `/?f_search=...` | `.searchtext` or no-hits text |
 | `image` | `/s/<token>/<gid>-<page>` | `<img id="img" ... src=...>` |
-| `torrents` | `/gallerytorrents.php?gid=<id>` | `#torrentinfo` or `#ett` with torrent data |
+| `torrents` | `/gallerytorrents.php?gid=<id>&t=<token>` | `#torrentinfo` or `#ett` with torrent data |
 | `my-tags` | `/mytags` | `#usertag_form`/`#tagset_form` and credential script fields |
 
 Aliases accepted by `-type`/`-types`: `detail`, `list`, `pages`, `torrent`,

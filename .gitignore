@@ -3,3 +3,6 @@
 *.out
 coverage.txt
 .gocache/
+
+# Locally collected sanitized fixtures (never committed)
+testdata/fixtures/

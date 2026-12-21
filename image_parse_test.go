@@ -9,10 +9,10 @@ func TestBuildNlFallbackURL(t *testing.T) {
 		onclick  string
 		expected string
 	}{
-		{"with nl code", "https://exhentai.org/s/abc123/3138775-1", `return nl('SZF-483294')`, "https://exhentai.org/s/abc123/3138775-1?nl=SZF-483294"},
-		{"with existing query params", "https://exhentai.org/s/abc123/3138775-1?param=value", `return nl('XYZ-999')`, "https://exhentai.org/s/abc123/3138775-1?param=value&nl=XYZ-999"},
-		{"empty onclick", "https://exhentai.org/s/abc123/3138775-1", "", ""},
-		{"non-matching onclick", "https://exhentai.org/s/abc123/3138775-1", "return somethingElse('test')", ""},
+		{"with nl code", "https://exhentai.org/s/abc123/123456-1", `return nl('SZF-483294')`, "https://exhentai.org/s/abc123/123456-1?nl=SZF-483294"},
+		{"with existing query params", "https://exhentai.org/s/abc123/123456-1?param=value", `return nl('XYZ-999')`, "https://exhentai.org/s/abc123/123456-1?param=value&nl=XYZ-999"},
+		{"empty onclick", "https://exhentai.org/s/abc123/123456-1", "", ""},
+		{"non-matching onclick", "https://exhentai.org/s/abc123/123456-1", "return somethingElse('test')", ""},
 		{"invalid URL", "://invalid", `return nl('ABC-123')`, ""},
 	}
 

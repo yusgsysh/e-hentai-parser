@@ -1,10 +1,19 @@
-// Package ehentai parses the HTML pages served by E-Hentai and ExHentai and
-// builds the query values those pages use. It has no HTTP client or cookie
-// handling: callers fetch bytes themselves and hand them to the Parse
-// functions, which keeps session and cache policy outside this package.
+// Package ehentai provides an E-Hentai / ExHentai SDK and the streaming HTML
+// parsers it is built on.
+//
+// The Parser half is stateless: callers fetch bytes themselves and pass them to
+// the Parse functions. The Client half wraps the standard net/http client with
+// cookie management, same-origin redirect enforcement, bounded retries,
+// rate limiting, response size limits and automatic parser dispatch.
+//
+// Callers that only need HTML extraction can keep using the Parse functions;
+// callers that want page fetching can construct a Client with NewClient.
 package ehentai
 
-import "net/url"
+import (
+	"fmt"
+	"net/url"
+)
 
 // SearchResult represents a parsed search or gallery listing result.
 type SearchResult struct {
@@ -112,10 +121,16 @@ type ListingNav struct {
 	RangeSpan int    `json:"range_span"`
 }
 
-// SearchOptions controls the advanced search parameters encoded by
-// BuildSearchQuery.
+// SearchOptions controls the search parameters encoded by BuildSearchQuery
+// and used by Client.Search. Keyword and Categories are optional convenience
+// fields for the Client API; BuildSearchQuery also accepts them directly as
+// arguments for backwards compatibility.
 type SearchOptions struct {
-	Tags []string
+	// Keyword is the free-form f_search value.
+	Keyword string
+	// Categories restricts results to the named categories. Empty means all.
+	Categories []string
+	Tags       []string
 
 	MinPages  *int
 	MaxPages  *int
@@ -140,14 +155,45 @@ type UserTag struct {
 	Weight int
 }
 
-// MyTagsSnapshot is a parsed /mytags page: the account credentials, the
+// MyTagsSnapshot is a parsed /mytags page: the account API credentials, the
 // active tagset, and every row currently configured on the source.
+//
+// APIUID and APIKey are authentication material. They are never included in
+// JSON output and String/GoString redact them so accidental logging does not
+// leak credentials. Code that only needs the public tag configuration should
+// copy TagsetID, TagsetColor and Tags.
 type MyTagsSnapshot struct {
-	APIUID      int64
-	APIKey      string
-	TagsetID    int
-	TagsetColor string
-	Tags        []UserTag
+	APIUID      int64     `json:"-"`
+	APIKey      string    `json:"-"`
+	TagsetID    int       `json:"tagset_id"`
+	TagsetColor string    `json:"tagset_color"`
+	Tags        []UserTag `json:"tags"`
+}
+
+// String redacts credentials so snapshots can be logged safely.
+func (s *MyTagsSnapshot) String() string {
+	if s == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("MyTagsSnapshot{TagsetID:%d TagsetColor:%q Tags:%d}", s.TagsetID, s.TagsetColor, len(s.Tags))
+}
+
+// GoString redacts credentials for %#v formatting.
+func (s *MyTagsSnapshot) GoString() string { return s.String() }
+
+// Public returns a copy of the non-sensitive My Tags data.
+func (s *MyTagsSnapshot) Public() MyTags {
+	if s == nil {
+		return MyTags{}
+	}
+	return MyTags{TagsetID: s.TagsetID, TagsetColor: s.TagsetColor, Tags: append([]UserTag(nil), s.Tags...)}
+}
+
+// MyTags is the public, non-sensitive part of a MyTagsSnapshot.
+type MyTags struct {
+	TagsetID    int       `json:"tagset_id"`
+	TagsetColor string    `json:"tagset_color"`
+	Tags        []UserTag `json:"tags"`
 }
 
 // GalleryTorrent is one torrent entry from the ExHentai gallery torrents page.
@@ -197,6 +243,8 @@ const (
 	DetailSadPanda
 	// DetailIPBanned carries the temporary IP-ban marker.
 	DetailIPBanned
+	// DetailParseError means the tokenizer failed before the page was fully read.
+	DetailParseError
 )
 
 // ListPage is the result of one streaming pass over a listing or search page.
@@ -209,3 +257,47 @@ type ListPage struct {
 	SearchTotalOK bool
 	NoHits        string
 }
+
+// GalleryPages is the structured result of a gallery page-list document.
+type GalleryPages struct {
+	GalleryURL string             `json:"gallery_url,omitempty"`
+	Total      int                `json:"total"`
+	PageURLs   []string           `json:"page_urls"`
+	Thumbnails []GalleryPageThumb `json:"thumbnails"`
+}
+
+// Image is the structured result of an image page document.
+type Image struct {
+	PageURL       string `json:"page_url"`
+	ImageURL      string `json:"image_url"`
+	Onclick       string `json:"onclick,omitempty"`
+	NlFallbackURL string `json:"nl_fallback_url,omitempty"`
+}
+
+// ListingOptions controls the URL built by Client.GetGalleryListing.
+type ListingOptions struct {
+	// Categories optionally restricts the listing to named categories.
+	Categories []string
+	// Nav carries the Jump/Seek query parameters.
+	Nav ListingNavOptions
+}
+
+// Pagination is a small view of the cursor/next links parsed from a listing or
+// search page. It complements ListPage.NextURL and ListingNav.
+type Pagination struct {
+	NextURL string `json:"next_url,omitempty"`
+	Prev    string `json:"prev,omitempty"`
+	Next    string `json:"next,omitempty"`
+}
+
+// Pagination returns the pagination view of a parsed list page.
+func (p ListPage) Pagination() Pagination {
+	return Pagination{NextURL: p.NextURL, Prev: p.Nav.Prev, Next: p.Nav.Next}
+}
+
+// GalleryListing is an alias for ListPage kept for callers that prefer the
+// model name. Both listing and search pages use the same result type.
+type GalleryListing = ListPage
+
+// Torrent is an alias for GalleryTorrent.
+type Torrent = GalleryTorrent

@@ -1,7 +1,12 @@
 package htmlscan
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
+
+	"golang.org/x/net/html"
 )
 
 func collect(t *testing.T, data string) []Token {
@@ -127,5 +132,113 @@ func TestHasClass(t *testing.T) {
 		if got := HasClass(tc.class, tc.want); got != tc.ok {
 			t.Errorf("HasClass(%q,%q)=%v, want %v", tc.class, tc.want, got, tc.ok)
 		}
+	}
+}
+
+// TestScannerMatchesTokenizerOnFixtures differentially compares the fast raw
+// tag decoder with golang.org/x/net/html's decoder on sanitized real pages.
+func TestScannerMatchesTokenizerOnFixtures(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "testdata", "fixtures", "*.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 {
+		t.Skip("fixtures not present")
+	}
+	for _, name := range files {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := referenceTokens(data)
+		got := scannedTokens(data)
+		if len(got) != len(want) {
+			t.Fatalf("%s: token count %d, want %d", filepath.Base(name), len(got), len(want))
+		}
+		for i := range want {
+			if !tokensEqual(got[i], want[i]) {
+				t.Fatalf("%s: token %d = %+v, want %+v", filepath.Base(name), i, got[i], want[i])
+			}
+		}
+	}
+}
+
+type comparableToken struct {
+	Type        html.TokenType
+	Tag         string
+	Text        string
+	Attrs       []Attr
+	SelfClosing bool
+}
+
+func referenceTokens(data []byte) []comparableToken {
+	z := html.NewTokenizer(bytes.NewReader(data))
+	var out []comparableToken
+	for {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			return out
+		}
+		switch tt {
+		case html.TextToken:
+			out = append(out, comparableToken{Type: tt, Text: string(z.Text())})
+		case html.StartTagToken, html.SelfClosingTagToken:
+			name, more := z.TagName()
+			tok := comparableToken{Type: tt, Tag: string(name), SelfClosing: tt == html.SelfClosingTagToken}
+			for more {
+				var k, v []byte
+				k, v, more = z.TagAttr()
+				tok.Attrs = append(tok.Attrs, Attr{Key: string(k), Value: string(v)})
+			}
+			out = append(out, tok)
+		case html.EndTagToken:
+			name, _ := z.TagName()
+			out = append(out, comparableToken{Type: tt, Tag: string(name)})
+		}
+	}
+}
+
+func scannedTokens(data []byte) []comparableToken {
+	s := New(data)
+	var out []comparableToken
+	for s.Next() {
+		tok := s.Token()
+		out = append(out, comparableToken{
+			Type:        tok.Type,
+			Tag:         tok.Tag,
+			Text:        tok.Text,
+			Attrs:       tok.Attrs,
+			SelfClosing: tok.SelfClosing,
+		})
+	}
+	return out
+}
+
+func tokensEqual(a, b comparableToken) bool {
+	if a.Type != b.Type || a.Tag != b.Tag || a.Text != b.Text || a.SelfClosing != b.SelfClosing || len(a.Attrs) != len(b.Attrs) {
+		return false
+	}
+	for i := range a.Attrs {
+		if a.Attrs[i] != b.Attrs[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestScannerFilteredAttrs(t *testing.T) {
+	s := NewFiltered([]byte(`<div id="x" class="a b" style="color:red" data-other="1"><span>x</span></div>`), "ID", "class")
+	if !s.Next() {
+		t.Fatal("missing div")
+	}
+	tok := s.Token()
+	if tok.ID() != "x" || !tok.ClassHas("b") {
+		t.Fatalf("id/class = %q/%q", tok.ID(), tok.Class())
+	}
+	if tok.HasAttr("style") || tok.HasAttr("data-other") {
+		t.Fatalf("unfiltered attrs retained: %+v", tok.Attrs)
+	}
+	if !s.InID("x") || !s.InClass("b") {
+		t.Fatal("filtered id/class must still update stack")
 	}
 }

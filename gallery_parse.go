@@ -1,6 +1,7 @@
 package ehentai
 
 import (
+	"bytes"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -23,7 +24,22 @@ var pageThumbStyleReg = regexp.MustCompile(`width:(\d+)px;height:(\d+)px;backgro
 // ParseGalleryDocument extracts the .gpc image total, the page links under
 // #gdt and their sprite thumbnail geometry in one streaming pass.
 func ParseGalleryDocument(data []byte) (total int, pageURLs []string, thumbnails []GalleryPageThumb) {
-	s := htmlscan.New(data)
+	total, pageURLs, thumbnails, _, _ = parseGalleryDocument(data)
+	return total, pageURLs, thumbnails
+}
+
+// ParseGalleryDocumentWithError is ParseGalleryDocument with explicit error
+// reporting for empty input and tokenizer failures.
+func ParseGalleryDocumentWithError(data []byte) (total int, pageURLs []string, thumbnails []GalleryPageThumb, err error) {
+	total, pageURLs, thumbnails, _, err = parseGalleryDocument(data)
+	return total, pageURLs, thumbnails, err
+}
+
+func parseGalleryDocument(data []byte) (total int, pageURLs []string, thumbnails []GalleryPageThumb, sawGdt bool, err error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return 0, nil, nil, false, parseErr("gallery pages", ErrEmptyInput)
+	}
+	s := htmlscan.NewFiltered(data, "id", "class", "href", "style")
 	var gpc strings.Builder
 	anchorActive := false
 	anchorDepth := 0
@@ -58,6 +74,9 @@ func ParseGalleryDocument(data []byte) (total int, pageURLs []string, thumbnails
 		tok := s.Token()
 		switch tok.Type {
 		case html.StartTagToken, html.SelfClosingTagToken:
+			if tok.ID() == "gdt" {
+				sawGdt = true
+			}
 			if tok.Tag == "a" && s.ParentIDIs("gdt") {
 				finishAnchor()
 				href, _ := tok.Attr("href")
@@ -91,12 +110,15 @@ func ParseGalleryDocument(data []byte) (total int, pageURLs []string, thumbnails
 		}
 	}
 	finishAnchor()
+	if err := s.Err(); err != nil {
+		return 0, nil, nil, sawGdt, parseErr("gallery pages", err)
+	}
 
 	if m := numReg.FindStringSubmatch(gpc.String()); len(m) >= 3 {
 		raw := strings.ReplaceAll(m[2], ",", "")
 		total, _ = strconv.Atoi(raw)
 	}
-	return total, pageURLs, thumbnails
+	return total, pageURLs, thumbnails, sawGdt, nil
 }
 
 // ExtractGalleryPages collects gallery page links and their sprite thumbnail

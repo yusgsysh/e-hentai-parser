@@ -1,6 +1,8 @@
 package ehentai
 
 import (
+	"bytes"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -17,8 +19,36 @@ func parseLooseInt(raw string) int {
 // ParseGalleryTorrents extracts each torrent block from the gallery-torrents
 // page in one streaming pass.
 func ParseGalleryTorrents(data []byte) []GalleryTorrent {
-	torrents := make([]GalleryTorrent, 0)
-	s := htmlscan.New(data)
+	torrents, _, _ := parseGalleryTorrentsDocument(data)
+	if torrents == nil {
+		return make([]GalleryTorrent, 0)
+	}
+	return torrents
+}
+
+// ParseGalleryTorrentsWithError is ParseGalleryTorrents with explicit error
+// reporting for empty input, tokenizer failures and a missing #torrentinfo
+// container.
+func ParseGalleryTorrentsWithError(data []byte) ([]GalleryTorrent, error) {
+	torrents, sawMarker, err := parseGalleryTorrentsDocument(data)
+	if err != nil {
+		return nil, err
+	}
+	if !sawMarker {
+		return nil, parseErr("gallery torrents", errors.New("torrentinfo container not found"))
+	}
+	if torrents == nil {
+		torrents = make([]GalleryTorrent, 0)
+	}
+	return torrents, nil
+}
+
+func parseGalleryTorrentsDocument(data []byte) (torrents []GalleryTorrent, sawMarker bool, err error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, false, parseErr("gallery torrents", ErrEmptyInput)
+	}
+	torrents = make([]GalleryTorrent, 0)
+	s := htmlscan.NewFiltered(data, "id", "href", "name", "value")
 
 	var (
 		block      *GalleryTorrent
@@ -39,12 +69,23 @@ func ParseGalleryTorrents(data []byte) []GalleryTorrent {
 		}
 		block = nil
 		blockDepth = 0
+		tdDepth = 0
+		spanDepth = 0
+		spanSeen = false
+		spanText.Reset()
+		tdText.Reset()
+		linkDepth = 0
+		linkFound = false
+		linkText.Reset()
 	}
 
 	for s.Next() {
 		tok := s.Token()
 		switch tok.Type {
 		case html.StartTagToken, html.SelfClosingTagToken:
+			if tok.ID() == "torrentinfo" {
+				sawMarker = true
+			}
 			if tok.Tag == "div" && s.InID("torrentinfo") && s.ParentIs("form") {
 				finishBlock()
 				block = &GalleryTorrent{}
@@ -132,14 +173,32 @@ func ParseGalleryTorrents(data []byte) []GalleryTorrent {
 		}
 	}
 	finishBlock()
-	return torrents
+	if scanErr := s.Err(); scanErr != nil {
+		return nil, sawMarker, parseErr("gallery torrents", scanErr)
+	}
+	return torrents, sawMarker, nil
 }
 
 // ParseGalleryTorrentInfo extracts the Information view from its response
 // document in one streaming pass.
 func ParseGalleryTorrentInfo(data []byte) TorrentInfo {
+	result, _ := parseGalleryTorrentInfoDocument(data)
+	return result
+}
+
+// ParseGalleryTorrentInfoWithError is ParseGalleryTorrentInfo with explicit
+// error reporting for empty input and tokenizer failures.
+func ParseGalleryTorrentInfoWithError(data []byte) (TorrentInfo, error) {
+	result, err := parseGalleryTorrentInfoDocument(data)
+	return result, err
+}
+
+func parseGalleryTorrentInfoDocument(data []byte) (TorrentInfo, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return TorrentInfo{}, parseErr("torrent info", ErrEmptyInput)
+	}
 	result := TorrentInfo{}
-	s := htmlscan.New(data)
+	s := htmlscan.NewFiltered(data, "id", "href")
 
 	var (
 		comments     strings.Builder
@@ -237,6 +296,9 @@ func ParseGalleryTorrentInfo(data []byte) TorrentInfo {
 		}
 	}
 	finishAnchor()
+	if scanErr := s.Err(); scanErr != nil {
+		return TorrentInfo{}, parseErr("torrent info", scanErr)
+	}
 	result.Info.Comments = strings.TrimSpace(comments.String())
-	return result
+	return result, nil
 }

@@ -32,9 +32,12 @@ type listPageScan struct {
 	nav     ListingNav
 	nextURL string
 
-	searchTotal   int
-	searchTotalOK bool
-	noHits        string
+	searchTotal     int
+	searchTotalOK   bool
+	noHits          string
+	searchTextFound bool
+	sawResultTable  bool
+	err             error
 }
 
 // selected returns the result list of the first table layout that had rows,
@@ -127,7 +130,7 @@ type anchorState struct {
 // fields.
 func scanListPage(data []byte, search bool) listPageScan {
 	var p listPageScan
-	s := htmlscan.New(data)
+	s := htmlscan.NewFiltered(data, "id", "class", "href", "rel", "style", "title", "data-src", "src")
 
 	var (
 		tables      []tableFrame
@@ -291,11 +294,17 @@ func scanListPage(data []byte, search bool) listPageScan {
 				case search && secondDiv > 0 && s.Depth()-1 == secondDiv:
 					v = variantPlain
 				}
+				if v != variantNone {
+					p.sawResultTable = true
+				}
 				tables = append(tables, tableFrame{depth: s.Depth(), variant: v})
 			}
 
-			if tok.Tag == "div" && tok.ClassHas("searchtext") && secondDiv > 0 && s.Depth()-1 == secondDiv {
-				searchDepth = s.Depth()
+			if tok.Tag == "div" && tok.ClassHas("searchtext") {
+				p.searchTextFound = true
+				if secondDiv > 0 && s.Depth()-1 == secondDiv {
+					searchDepth = s.Depth()
+				}
 			}
 			if tok.Tag == "p" && secondDiv > 0 && s.Depth()-1 == secondDiv {
 				noHitsDepth = s.Depth()
@@ -560,6 +569,7 @@ func scanListPage(data []byte, search bool) listPageScan {
 	}
 	finishAnchor()
 	finishRow()
+	p.err = s.Err()
 
 	p.nextURL = unext
 	if p.nextURL == "" {
@@ -590,7 +600,21 @@ func tagText(title, text string) string {
 // metadata, next-page cursor, search banner fields and no-hits message from a
 // single pass.
 func ParseListPage(data []byte, search bool) ListPage {
+	page, _ := ParseListPageWithError(data, search)
+	return page
+}
+
+// ParseListPageWithError is ParseListPage with explicit error reporting for
+// empty input and tokenizer failures. A valid page without a result table is
+// still returned with ResultsFound false and a nil error.
+func ParseListPageWithError(data []byte, search bool) (ListPage, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return ListPage{}, parseErr("list page", ErrEmptyInput)
+	}
 	p := scanListPage(data, search)
+	if p.err != nil {
+		return ListPage{}, parseErr("list page", p.err)
+	}
 	page := ListPage{
 		Nav:           p.nav,
 		NextURL:       p.nextURL,
@@ -599,32 +623,56 @@ func ParseListPage(data []byte, search bool) ListPage {
 		NoHits:        p.noHits,
 	}
 	page.Results, page.ResultsFound = p.selected()
-	return page
+	return page, nil
 }
 
+// ParseGalleryList parses a gallery listing page and returns its results. It
+// returns an error for empty input, tokenizer failure or a page without a
+// result table.
 func ParseGalleryList(data []byte) ([]SearchResult, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, parseErr("gallery list", ErrEmptyInput)
+	}
 	p := scanListPage(data, false)
+	if p.err != nil {
+		return nil, parseErr("gallery list", p.err)
+	}
 	results, ok := p.selected()
 	if !ok {
-		return nil, fmt.Errorf("empty gallery list")
+		return nil, &ParseError{Op: "gallery list", Err: fmt.Errorf("%w: empty gallery list", ErrNoResultsTable)}
 	}
 	return results, nil
 }
 
+// ParseSearchResults parses a search result page and returns its results. It
+// returns an error for empty input, tokenizer failure or a page without a
+// result table.
 func ParseSearchResults(data []byte) ([]SearchResult, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, parseErr("search results", ErrEmptyInput)
+	}
 	p := scanListPage(data, true)
+	if p.err != nil {
+		return nil, parseErr("search results", p.err)
+	}
 	results, ok := p.selected()
 	if !ok {
-		return nil, fmt.Errorf("empty results table")
+		return nil, &ParseError{Op: "search results", Err: fmt.Errorf("%w: empty results table", ErrNoResultsTable)}
 	}
 	return results, nil
 }
 
+// ParseSearchTotal extracts the result total from a search page. The boolean
+// is false when no recognized total banner is present or tokenization failed.
 func ParseSearchTotal(data []byte) (int, bool) {
 	p := scanListPage(data, true)
+	if p.err != nil {
+		return 0, false
+	}
 	return p.searchTotal, p.searchTotalOK
 }
 
+// ParseSearchTotalText extracts the result total from search banner text.
 func ParseSearchTotalText(text string) (int, bool) {
 	matches := foundReg.FindStringSubmatch(text)
 	if len(matches) == 0 {
@@ -641,11 +689,13 @@ func ParseSearchTotalText(text string) (int, bool) {
 	return total, true
 }
 
+// ParseListingNav scans a listing page and returns its navigation metadata.
 func ParseListingNav(data []byte) ListingNav {
 	p := scanListPage(data, false)
 	return p.nav
 }
 
+// ParseListingNavText is ParseListingNav for a string script/document.
 func ParseListingNavText(text string) ListingNav {
 	return ParseListingNavBytes([]byte(text))
 }
@@ -695,6 +745,8 @@ func listingNavInt(data []byte, assignment string) int {
 	return n
 }
 
+// ExtractNextURL returns the next-page URL from a listing or search document,
+// or "" when the page has no next link.
 func ExtractNextURL(data []byte) string {
 	p := scanListPage(data, false)
 	return p.nextURL

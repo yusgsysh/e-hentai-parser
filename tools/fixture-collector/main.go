@@ -353,7 +353,11 @@ func commandFetchAll(args []string, stdout, stderr io.Writer, getenv func(string
 				fmt.Fprintln(stderr, "fetch-all: cannot derive gallery id for torrents URL")
 				return 2
 			}
-			ref, err := site.BaseURL.Parse("/gallerytorrents.php?" + url.Values{"gid": {strconv.FormatInt(gid, 10)}}.Encode())
+			values := url.Values{"gid": {strconv.FormatInt(gid, 10)}}
+			if token, ok := galleryTokenFromURL(galleryParsed); ok {
+				values.Set("t", token)
+			}
+			ref, err := site.BaseURL.Parse("/gallerytorrents.php?" + values.Encode())
 			if err != nil {
 				fmt.Fprintf(stderr, "fetch-all: build torrents URL: %v\n", err)
 				return 1

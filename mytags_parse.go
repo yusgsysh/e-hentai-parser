@@ -1,6 +1,7 @@
 package ehentai
 
 import (
+	"bytes"
 	"errors"
 	"regexp"
 	"strconv"
@@ -24,6 +25,9 @@ var (
 // ParseMyTags extracts apiuid/apikey, the active tagset, and every usertag
 // row from a My Tags document in one streaming pass.
 func ParseMyTags(data []byte) (*MyTagsSnapshot, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, parseErr("my tags", ErrEmptyInput)
+	}
 	var (
 		scriptText  strings.Builder
 		row         *userTagRow
@@ -37,7 +41,7 @@ func ParseMyTags(data []byte) (*MyTagsSnapshot, error) {
 		selectDepth int
 	)
 
-	s := htmlscan.New(data)
+	s := htmlscan.NewFiltered(data, "id", "class", "title", "onchange", "selected", "value", "name", "checked")
 	for s.Next() {
 		tok := s.Token()
 		switch tok.Type {
@@ -113,6 +117,9 @@ func ParseMyTags(data []byte) (*MyTagsSnapshot, error) {
 		}
 	}
 
+	if err := s.Err(); err != nil {
+		return nil, parseErr("my tags", err)
+	}
 	script := scriptText.String()
 	snapshot := &MyTagsSnapshot{}
 	if m := apiuidScriptRe.FindStringSubmatch(script); m != nil {

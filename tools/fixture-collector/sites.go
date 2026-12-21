@@ -121,6 +121,7 @@ func parsePageTypesCSV(raw string) ([]PageType, error) {
 
 var (
 	galleryPathRe = regexp.MustCompile(`^/g/([0-9]+)/([A-Za-z0-9]+)/?$`)
+	tokenRe       = regexp.MustCompile(`^[A-Za-z0-9]+$`)
 	imagePathRe   = regexp.MustCompile(`^/s/[A-Za-z0-9]+/[0-9]+-[0-9]+/?$`)
 	digitsRe      = regexp.MustCompile(`^[0-9]+$`)
 )
@@ -191,6 +192,20 @@ func ValidatePageURL(site SiteInfo, typ PageType, raw string) (*url.URL, error) 
 		if path != "/gallerytorrents.php" {
 			return nil, fmt.Errorf("torrents URL must be /gallerytorrents.php?gid=<id>")
 		}
+		for key, vals := range q {
+			switch key {
+			case "gid":
+				if len(vals) != 1 {
+					return nil, fmt.Errorf("torrents URL must include exactly one gid")
+				}
+			case "t":
+				if len(vals) != 1 || vals[0] == "" || !tokenRe.MatchString(vals[0]) {
+					return nil, fmt.Errorf("torrents URL token t must be alphanumeric")
+				}
+			default:
+				return nil, fmt.Errorf("torrents URL only accepts gid and optional t parameters")
+			}
+		}
 		gid := q.Get("gid")
 		if n, err := strconv.ParseInt(gid, 10, 64); err != nil || n <= 0 {
 			return nil, fmt.Errorf("torrents URL must include a positive numeric gid")
@@ -209,15 +224,26 @@ func ValidatePageURL(site SiteInfo, typ PageType, raw string) (*url.URL, error) 
 }
 
 func galleryIDFromURL(u *url.URL) (int64, bool) {
+	_, id, ok := galleryPathParts(u)
+	return id, ok
+}
+
+// galleryTokenFromURL returns the gallery token from /g/<id>/<token>/.
+func galleryTokenFromURL(u *url.URL) (string, bool) {
+	token, _, ok := galleryPathParts(u)
+	return token, ok
+}
+
+func galleryPathParts(u *url.URL) (token string, id int64, ok bool) {
 	m := galleryPathRe.FindStringSubmatch(u.Path)
 	if len(m) != 3 {
-		return 0, false
+		return "", 0, false
 	}
 	id, err := strconv.ParseInt(m[1], 10, 64)
 	if err != nil || id <= 0 {
-		return 0, false
+		return "", 0, false
 	}
-	return id, true
+	return m[2], id, true
 }
 
 func attrPresent(data []byte, attr, value string) bool {
