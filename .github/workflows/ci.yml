@@ -44,3 +44,11 @@ jobs:
 
       - name: Test
         run: go test ./...
+
+      - name: Vet fixture collector
+        working-directory: tools/fixture-collector
+        run: go vet ./...
+
+      - name: Test fixture collector
+        working-directory: tools/fixture-collector
+        run: go test ./...
