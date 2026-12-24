@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -295,8 +296,8 @@ func TestClientAuthStatesAndMyTags(t *testing.T) {
 				http.NotFound(w, r)
 				return
 			}
-			if r.Header.Get("Cookie") != "" {
-				t.Errorf("unexpected cookie: %q", r.Header.Get("Cookie"))
+			if got := r.Header.Get("Cookie"); got != "sl=dm_2" {
+				t.Errorf("cookie = %q, want pinned sl=dm_2", got)
 			}
 			writeHTML(w, myTagsHTML)
 		}, nil)
@@ -438,6 +439,9 @@ func TestClientCookiesJarAndExternalClient(t *testing.T) {
 				t.Fatalf("cookie %s = %q, want %q (header=%q)", name, got[name], want[name], gotHeader)
 			}
 		}
+		if got["sl"] != "dm_2" {
+			t.Fatalf("cookie sl = %q, want pinned dm_2 (header=%q)", got["sl"], gotHeader)
+		}
 	})
 
 	t.Run("external cookie jar", func(t *testing.T) {
@@ -516,6 +520,48 @@ func TestClientCookiesJarAndExternalClient(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestClientPinsExtendedLayoutCookie(t *testing.T) {
+	detailHTML := loadOneFixture(t, "exhentai/gallery-detail")
+	var mu sync.Mutex
+	var sent []map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		set := map[string]string{}
+		for _, ck := range r.Cookies() {
+			set[ck.Name] = ck.Value
+		}
+		mu.Lock()
+		sent = append(sent, set)
+		mu.Unlock()
+		http.SetCookie(w, &http.Cookie{Name: "sl", Value: "dm_0", Path: "/"})
+		writeHTML(w, detailHTML)
+	}))
+	defer srv.Close()
+	base, _ := url.Parse(srv.URL)
+	client, err := NewClient(Config{
+		Site:            SiteExHentai,
+		BaseURL:         base,
+		Cookie:          "ipb_member_id=1; ipb_pass_hash=2; sl=dm_0",
+		RequestInterval: -1,
+		MaxRetries:      -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := client.GetGallery(context.Background(), srv.URL+"/g/4421660/6c5fe50e63/"); err != nil {
+			t.Fatalf("GetGallery: %v", err)
+		}
+	}
+	if len(sent) != 2 {
+		t.Fatalf("requests = %d, want 2", len(sent))
+	}
+	for i, got := range sent {
+		if got["sl"] != "dm_2" {
+			t.Errorf("request %d sl = %q, want dm_2", i, got["sl"])
+		}
+	}
 }
 
 func TestClientRetriesStatusesAndErrors(t *testing.T) {

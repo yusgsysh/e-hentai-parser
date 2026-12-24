@@ -79,9 +79,11 @@ Set a negative duration/limit to disable optional features (`Timeout: -1`,
 
 ### Cookies and authentication
 
-Supported cookie names include `ipb_member_id`, `ipb_pass_hash`, `igneous` and
-`sk`. Pass a raw `Cookie` header value in `Config.Cookie`, or inject an
-existing `http.CookieJar`, or pass an external `*http.Client`:
+Pass session cookies (`ipb_member_id`, `ipb_pass_hash`, optional `igneous`) as
+a raw `Cookie` header value in `Config.Cookie`, or inject an existing
+`http.CookieJar`, or pass an external `*http.Client`. Upstream-issued settings
+cookies such as `sk` and `uconfig` are kept in the jar and forwarded
+automatically; callers do not need to supply them.
 
 ```go
 // Config cookie header
@@ -107,7 +109,10 @@ client, _ := ehentai.NewClient(ehentai.Config{
 layers. An injected client's timeout, transport, jar and redirect callback are
 left untouched; the SDK only wraps redirect checks and reuses/attaches its
 selected jar. `Config.Cookie` values are validated (no CR/LF/NUL, bounded
-size) and sent only to the configured origin.
+size) and sent only to the configured origin. Every request is sent with the
+list layout cookie pinned to `sl=dm_2` (Extended), overriding any caller- or
+server-supplied `sl` value, so listing pages stay in the layout the parser is
+adapted to.
 
 Authentication status is based on the real `/mytags` response, never on the
 presence of a cookie:

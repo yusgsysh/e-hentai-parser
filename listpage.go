@@ -418,7 +418,10 @@ func scanListPage(data []byte, search bool) listPageScan {
 						case row.cell == "media" && s.InClass("glthumb"):
 							row.cover = tok.AttrOr("src", "")
 						case row.cell == "cover":
-							row.cover = tok.AttrOr("src", "")
+							row.cover = tok.AttrOr("data-src", "")
+							if row.cover == "" {
+								row.cover = tok.AttrOr("src", "")
+							}
 						}
 					}
 				}

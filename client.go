@@ -50,6 +50,11 @@ func normalizeSite(s Site) (Site, string, error) {
 
 // Default client settings. A zero Config uses these values.
 const (
+	// layoutCookieName/layoutCookieValue pin the list layout selector cookie
+	// to Extended (`sl=dm_2`), the layout the parser is adapted to.
+	layoutCookieName  = "sl"
+	layoutCookieValue = "dm_2"
+
 	DefaultTimeout          = 30 * time.Second
 	DefaultMaxRetries       = 2
 	DefaultRetryDelay       = 200 * time.Millisecond
@@ -97,7 +102,7 @@ type Config struct {
 	Proxy *url.URL
 
 	// Cookie is a raw Cookie header value, for example
-	// "ipb_member_id=...; ipb_pass_hash=...; igneous=...; sk=...".
+	// "ipb_member_id=...; ipb_pass_hash=...; igneous=...".
 	// The SDK never reads environment variables itself; callers may load this
 	// string from their configuration or environment before calling NewClient.
 	Cookie string
@@ -244,6 +249,7 @@ func NewClient(cfg Config) (*Client, error) {
 		// Shallow copy so the caller's client fields are never modified.
 		hc := *cfg.HTTPClient
 		hc.Jar = jar
+		hc.Transport = newLayoutTransport(hc.Transport)
 		extra := hc.CheckRedirect
 		hc.CheckRedirect = c.redirectPolicy(cfg.CheckRedirect, extra)
 		c.http = &hc
@@ -267,10 +273,50 @@ func NewClient(cfg Config) (*Client, error) {
 	}
 	c.http = &http.Client{
 		Jar:           jar,
-		Transport:     transport,
+		Transport:     newLayoutTransport(transport),
 		CheckRedirect: c.redirectPolicy(cfg.CheckRedirect, nil),
 	}
 	return c, nil
+}
+
+// layoutTransport pins the list layout cookie on every outgoing request,
+// overriding any caller-supplied or server-updated sl value.
+type layoutTransport struct {
+	next http.RoundTripper
+}
+
+func (t *layoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req == nil || req.URL == nil {
+		return nil, fmt.Errorf("%w: missing request URL", ErrInvalidURL)
+	}
+	out := req.Clone(req.Context())
+	out.Header = req.Header.Clone()
+	if out.Header == nil {
+		out.Header = make(http.Header)
+	}
+	cookies := out.Cookies()
+	out.Header.Del("Cookie")
+	for _, ck := range cookies {
+		if ck.Name == layoutCookieName {
+			continue
+		}
+		out.AddCookie(ck)
+	}
+	out.AddCookie(&http.Cookie{Name: layoutCookieName, Value: layoutCookieValue})
+	return t.next.RoundTrip(out)
+}
+
+func (t *layoutTransport) CloseIdleConnections() {
+	if closer, ok := t.next.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
+func newLayoutTransport(next http.RoundTripper) http.RoundTripper {
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	return &layoutTransport{next: next}
 }
 
 func cloneURL(u *url.URL) *url.URL {
