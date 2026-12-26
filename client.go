@@ -65,6 +65,11 @@ const (
 	maxRetryAfter           = 60 * time.Second
 	maxRedirects            = 5
 	maxCookieBytes          = 8 << 10
+
+	// layoutCookieName pins listing pages to the Extended layout this SDK is
+	// adapted to. dm_2 is the Extended display mode.
+	layoutCookieName  = "sl"
+	layoutCookieValue = "dm_2"
 )
 
 // Config configures a Client. The zero value is usable and talks to
@@ -76,8 +81,9 @@ const (
 // Proxy is set.
 //
 // Cookie and CookieJar are applied to the client's cookie jar. An externally
-// supplied HTTPClient or CookieJar is never replaced or reconfigured; Config
-// cookies are added to the selected jar.
+// supplied HTTPClient or CookieJar is never mutated; Config cookies are added
+// to the selected jar. The client wraps that jar so every request carries the
+// pinned listing layout cookie sl=dm_2, overriding caller or upstream values.
 //
 // RequestInterval defaults to one second. Set a negative duration to disable
 // client-side request spacing (for example in tests). A negative Timeout
@@ -233,6 +239,9 @@ func NewClient(cfg Config) (*Client, error) {
 		}
 		jar.SetCookies(base, cookies)
 	}
+	// Always send sl=dm_2 (Extended list layout); caller-supplied sl values and
+	// upstream Set-Cookie updates for sl are overridden.
+	jar = &layoutPinnedJar{next: jar}
 
 	c := &Client{
 		site:       site,
@@ -279,44 +288,41 @@ func NewClient(cfg Config) (*Client, error) {
 	return c, nil
 }
 
-// layoutTransport pins the list layout cookie on every outgoing request,
-// overriding any caller-supplied or server-updated sl value.
-type layoutTransport struct {
-	next http.RoundTripper
+// layoutPinnedJar wraps a cookie jar so every request carries the pinned
+// Extended layout cookie (`sl=dm_2`). Reads strip any stored sl value and
+// append the pinned one; writes delegate everything else to the wrapped jar.
+type layoutPinnedJar struct {
+	next http.CookieJar
 }
 
-func (t *layoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req == nil || req.URL == nil {
-		return nil, fmt.Errorf("%w: missing request URL", ErrInvalidURL)
+func (j *layoutPinnedJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
+	if j.next == nil {
+		return
 	}
-	out := req.Clone(req.Context())
-	out.Header = req.Header.Clone()
-	if out.Header == nil {
-		out.Header = make(http.Header)
-	}
-	cookies := out.Cookies()
-	out.Header.Del("Cookie")
-	for _, ck := range cookies {
-		if ck.Name == layoutCookieName {
+	filtered := make([]*http.Cookie, 0, len(cookies))
+	for _, c := range cookies {
+		if c == nil || c.Name == layoutCookieName {
 			continue
 		}
-		out.AddCookie(ck)
+		filtered = append(filtered, c)
 	}
-	out.AddCookie(&http.Cookie{Name: layoutCookieName, Value: layoutCookieValue})
-	return t.next.RoundTrip(out)
+	j.next.SetCookies(u, filtered)
 }
 
-func (t *layoutTransport) CloseIdleConnections() {
-	if closer, ok := t.next.(interface{ CloseIdleConnections() }); ok {
-		closer.CloseIdleConnections()
+func (j *layoutPinnedJar) Cookies(u *url.URL) []*http.Cookie {
+	var cookies []*http.Cookie
+	if j.next != nil {
+		cookies = j.next.Cookies(u)
 	}
-}
-
-func newLayoutTransport(next http.RoundTripper) http.RoundTripper {
-	if next == nil {
-		next = http.DefaultTransport
+	out := make([]*http.Cookie, 0, len(cookies)+1)
+	for _, c := range cookies {
+		if c == nil || c.Name == layoutCookieName {
+			continue
+		}
+		out = append(out, c)
 	}
-	return &layoutTransport{next: next}
+	out = append(out, &http.Cookie{Name: layoutCookieName, Value: layoutCookieValue, Path: "/"})
+	return out
 }
 
 func cloneURL(u *url.URL) *url.URL {

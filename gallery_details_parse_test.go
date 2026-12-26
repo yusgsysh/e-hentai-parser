@@ -68,6 +68,9 @@ func TestParseGalleryDetailWithoutTbody(t *testing.T) {
 	if detail.Favorited != 99 {
 		t.Errorf("Favorited = %d, want 99", detail.Favorited)
 	}
+	if detail.TorrentCount != 7 {
+		t.Errorf("TorrentCount = %d, want 7", detail.TorrentCount)
+	}
 	if detail.Posted != "2024-01-02 03:04" || detail.Language != "Japanese" || detail.Translated != "TR" {
 		t.Errorf("metadata = posted %q language %q translated %q", detail.Posted, detail.Language, detail.Translated)
 	}

@@ -79,11 +79,12 @@ Set a negative duration/limit to disable optional features (`Timeout: -1`,
 
 ### Cookies and authentication
 
-Pass session cookies (`ipb_member_id`, `ipb_pass_hash`, optional `igneous`) as
-a raw `Cookie` header value in `Config.Cookie`, or inject an existing
-`http.CookieJar`, or pass an external `*http.Client`. Upstream-issued settings
-cookies such as `sk` and `uconfig` are kept in the jar and forwarded
-automatically; callers do not need to supply them.
+The client always sends `sl=dm_2`, pinning listing pages to the Extended
+layout this SDK parses. Caller-supplied values for `sl` are overridden.
+
+Supported cookie names include `ipb_member_id`, `ipb_pass_hash`, `igneous` and
+`sk`. Pass a raw `Cookie` header value in `Config.Cookie`, or inject an
+existing `http.CookieJar`, or pass an external `*http.Client`:
 
 ```go
 // Config cookie header

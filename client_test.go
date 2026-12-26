@@ -297,7 +297,7 @@ func TestClientAuthStatesAndMyTags(t *testing.T) {
 				return
 			}
 			if got := r.Header.Get("Cookie"); got != "sl=dm_2" {
-				t.Errorf("cookie = %q, want pinned sl=dm_2", got)
+				t.Errorf("cookie = %q, want pinned layout cookie sl=dm_2", got)
 			}
 			writeHTML(w, myTagsHTML)
 		}, nil)
