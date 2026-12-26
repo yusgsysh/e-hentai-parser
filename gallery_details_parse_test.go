@@ -21,12 +21,13 @@ func detailsHTML(tags int) string {
 	}
 	b.WriteString(`</tbody></table></div>`)
 	b.WriteString(`<div id="rating_count">321</div><div id="rating_label">Average: 4.75</div>`)
-	b.WriteString(`<a onclick="return gallerytorrents.php?gid=1">Torrent Download (7)</a>`)
 	b.WriteString(`<div id="taglist"><table><tbody><tr><td>artist:</td><td>`)
 	for i := 0; i < tags; i++ {
 		fmt.Fprintf(&b, `<div><a href="/tag/%d">tag-%d</a></div>`, i, i)
 	}
 	b.WriteString(`</td></tr></tbody></table></div>`)
+	// The real detail page places the torrent link in gd5, after the tag list.
+	b.WriteString(`<div id="gd5"><p><a href="#" onclick="return popUp('https://e-hentai.org/gallerytorrents.php?gid=1',610,590)">Torrent Download (7)</a></p></div>`)
 	b.WriteString(`</body></html>`)
 	return b.String()
 }

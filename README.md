@@ -82,15 +82,14 @@ Set a negative duration/limit to disable optional features (`Timeout: -1`,
 The client always sends `sl=dm_2`, pinning listing pages to the Extended
 layout this SDK parses. Caller-supplied values for `sl` are overridden.
 
-Supported cookie names include `ipb_member_id`, `ipb_pass_hash`, `igneous` and
-`sk`. Pass a raw `Cookie` header value in `Config.Cookie`, or inject an
-existing `http.CookieJar`, or pass an external `*http.Client`:
+Pass a raw `Cookie` header value in `Config.Cookie`, or inject an existing
+`http.CookieJar`, or pass an external `*http.Client`:
 
 ```go
 // Config cookie header
 client, _ := ehentai.NewClient(ehentai.Config{
 	Site:   ehentai.SiteExHentai,
-	Cookie: "ipb_member_id=...; ipb_pass_hash=...; igneous=...; sk=...",
+	Cookie: "ipb_member_id=...; ipb_pass_hash=...; igneous=...",
 })
 
 // External CookieJar: the jar is reused, never replaced
@@ -110,10 +109,7 @@ client, _ := ehentai.NewClient(ehentai.Config{
 layers. An injected client's timeout, transport, jar and redirect callback are
 left untouched; the SDK only wraps redirect checks and reuses/attaches its
 selected jar. `Config.Cookie` values are validated (no CR/LF/NUL, bounded
-size) and sent only to the configured origin. Every request is sent with the
-list layout cookie pinned to `sl=dm_2` (Extended), overriding any caller- or
-server-supplied `sl` value, so listing pages stay in the layout the parser is
-adapted to.
+size) and sent only to the configured origin.
 
 Authentication status is based on the real `/mytags` response, never on the
 presence of a cookie:

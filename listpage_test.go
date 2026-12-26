@@ -91,16 +91,14 @@ func TestParseListingExtendedLazyCoverPrefersDataSrc(t *testing.T) {
 	page = strings.Replace(page,
 		`<img src="https://cdn.example/e0.jpg" />`,
 		`<img src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" data-src="https://cdn.example/lazy0.jpg" />`,
-		1)
+		1,
+	)
 	results, err := ParseGalleryList([]byte(page))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != 1 {
-		t.Fatalf("results = %d, want 1", len(results))
-	}
-	if results[0].Cover != "https://cdn.example/lazy0.jpg" {
-		t.Fatalf("cover = %q, want lazy data-src", results[0].Cover)
+	if len(results) != 1 || results[0].Cover != "https://cdn.example/lazy0.jpg" {
+		t.Fatalf("results = %+v, want data-src cover", results)
 	}
 }
 

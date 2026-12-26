@@ -50,11 +50,6 @@ func normalizeSite(s Site) (Site, string, error) {
 
 // Default client settings. A zero Config uses these values.
 const (
-	// layoutCookieName/layoutCookieValue pin the list layout selector cookie
-	// to Extended (`sl=dm_2`), the layout the parser is adapted to.
-	layoutCookieName  = "sl"
-	layoutCookieValue = "dm_2"
-
 	DefaultTimeout          = 30 * time.Second
 	DefaultMaxRetries       = 2
 	DefaultRetryDelay       = 200 * time.Millisecond
@@ -258,7 +253,6 @@ func NewClient(cfg Config) (*Client, error) {
 		// Shallow copy so the caller's client fields are never modified.
 		hc := *cfg.HTTPClient
 		hc.Jar = jar
-		hc.Transport = newLayoutTransport(hc.Transport)
 		extra := hc.CheckRedirect
 		hc.CheckRedirect = c.redirectPolicy(cfg.CheckRedirect, extra)
 		c.http = &hc
@@ -282,7 +276,7 @@ func NewClient(cfg Config) (*Client, error) {
 	}
 	c.http = &http.Client{
 		Jar:           jar,
-		Transport:     newLayoutTransport(transport),
+		Transport:     transport,
 		CheckRedirect: c.redirectPolicy(cfg.CheckRedirect, nil),
 	}
 	return c, nil
